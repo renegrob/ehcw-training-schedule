@@ -52,3 +52,11 @@ a dry-run falls back to the local file with a loud warning. See
   extracted-event behavior over parser internals.
 - Team config is `sync_configs.py` (gitignored); scripts fall back to
   `sync_configs_example.py` so they still run without it.
+- **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every
+  push and PR: `uv sync --locked`, `py_compile`, the tests, a check that
+  `requirements.txt` matches `uv export --no-dev --no-hashes`, and `bash -n` over
+  the shell scripts, on Python 3.12. It has no secrets and no gitignored files
+  (`sync_configs.py`, `downloads/`): if a test needs them, fix the test (synthetic
+  data, as in `test_spielplan_events.py`), never add the files or a secret. The
+  only expected skip is the local-only real-Spielplan smoke test. After a
+  dependency change, regenerate `requirements.txt` with that `uv export` command.
