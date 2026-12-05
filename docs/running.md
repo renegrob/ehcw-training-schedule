@@ -95,3 +95,12 @@ via the AWS CLI and passes them to boto3 as environment variables.
 If the two ever do drift apart, whichever side actually matches the calendar is the
 correct one; upload it with
 `aws s3 cp sync-state.json s3://ehcw-trainings-<account-id>/ehcw-trainings/sync-state.json`.
+
+## CI
+
+GitHub Actions ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs
+the tests, a byte-compile, a `requirements.txt`-vs-`uv.lock` check and `bash -n`
+on every push and PR. It never deploys, fetches plans, or touches AWS or Google,
+and it has no real PDFs: re-checking the parsers against a real Wochenplan or
+Spielplan (`list_events.py`, `verify_spielplan.py`, the real-Spielplan smoke test
+in `test_spielplan_events.py`) stays a local step.
