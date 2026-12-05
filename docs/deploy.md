@@ -3,8 +3,8 @@
 `ehcw-trainings` runs serverless on AWS Lambda + EventBridge Scheduler, side by
 side with the sibling [`aws-ical-sync`](../../aws-ical-sync): its own function,
 role, schedule, and S3 bucket. The only thing the two share is the Google
-service-account key in SSM. The daily **apply** job runs at **noon
-Europe/Zurich** (DST-safe).
+service-account key in SSM. The **apply** job runs at **05:00, 12:00
+and 18:00 Europe/Zurich** (DST-safe).
 
 `deploy.sh` does the whole thing and is idempotent — re-run it after any code or
 config change. Everything below uses placeholders; nothing here is
@@ -15,7 +15,7 @@ account-specific.
 - **Lambda** `ehcw-trainings` (handler `lambda_function.handler`, Python 3.12).
 - **Execution role** `ehcw-trainings-role` with `lambda-policy.json` attached.
 - **Scheduler role** `ehcw-trainings-scheduler-role` + an EventBridge Scheduler
-  schedule `ehcw-trainings-daily` (`cron(0 12 * * ? *)`,
+  schedule `ehcw-trainings-daily` (`cron(0 5,12,18 * * ? *)` — the name predates the extra runs,
   `--schedule-expression-timezone Europe/Zurich`).
 - **S3 bucket** `ehcw-trainings-<account-id>` holding both the sync state and
   the season Spielplan PDFs (distinct prefixes — see below).
@@ -156,8 +156,8 @@ is needed for a Spielplan change.
 - `REGION` — an AWS region close to you (defaults to `eu-central-2`, matching
   the sibling).
 - `SSM_PARAM_NAME` — path to the SSM parameter from step 1.
-- `SCHEDULE_EXPRESSION` / `SCHEDULE_TIMEZONE` — daily-at-noon cron and its
-  timezone. `Europe/Zurich` keeps it at local noon across DST.
+- `SCHEDULE_EXPRESSION` / `SCHEDULE_TIMEZONE` — the cron (05:00, 12:00, 18:00)
+  and its timezone. `Europe/Zurich` keeps those local hours across DST.
 - `LAMBDA_TIMEOUT` — seconds; the default leaves headroom for a first sync of a
   new calendar (many creates).
 
@@ -173,7 +173,7 @@ The function environment is set by `deploy.sh`:
 ## Error alerting (optional)
 
 Copy `env.example` to `.env` and set `ALERT_EMAIL` to receive an email when a
-daily run fails. `.env` is gitignored — never commit it. When set, `deploy.sh`
+scheduled run fails. `.env` is gitignored — never commit it. When set, `deploy.sh`
 creates an SNS topic + a CloudWatch alarm on the Lambda `Errors` metric and
 subscribes your address (confirm the subscription email once). Unset → the step
 is skipped.

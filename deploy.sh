@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the ehcw-trainings Lambda + daily EventBridge Scheduler schedule.
+# Deploys the ehcw-trainings Lambda + its EventBridge Scheduler schedule.
 # Runs side by side with the sibling aws-ical-sync (separate function, role,
 # schedule, and S3 bucket; the Google service-account SSM secret is shared).
 #
@@ -31,8 +31,8 @@ rm -f 'function.zip'
 FUNCTION_NAME="ehcw-trainings"
 REGION="eu-central-2"
 SSM_PARAM_NAME="/ical-sync/google-service-account"   # shared with aws-ical-sync
-SCHEDULE_EXPRESSION="cron(0 12 * * ? *)"             # noon, in the tz below
-SCHEDULE_TIMEZONE="Europe/Zurich"                    # DST-safe local noon
+SCHEDULE_EXPRESSION="cron(0 5,12,18 * * ? *)"        # 05:00, 12:00, 18:00 in the tz below
+SCHEDULE_TIMEZONE="Europe/Zurich"                    # DST-safe local hours
 ROLE_NAME="ehcw-trainings-role"
 LAMBDA_TIMEOUT=300                                   # seconds - a steady-state
                                                      # run is ~90s (PDF fetch +
@@ -216,6 +216,9 @@ aws iam put-role-policy \
 SCHEDULER_ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${SCHEDULER_ROLE_NAME}"
 
 echo "== 8/9 Creating/updating EventBridge Scheduler schedule =="
+# The "-daily" name predates running several times a day. It is the key this
+# script updates by, so renaming it would leave the old schedule running
+# alongside a new one - keep it.
 if aws scheduler get-schedule --name "${FUNCTION_NAME}-daily" --region "$REGION" >/dev/null 2>&1; then
   aws scheduler update-schedule \
     --name "${FUNCTION_NAME}-daily" \

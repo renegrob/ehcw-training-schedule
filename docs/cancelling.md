@@ -38,7 +38,7 @@ training was wrongly recorded here, so those entries must be removed by hand.
 
 **Deploy the kind-aware sync first** (`./deploy.sh`), or the next scheduled run
 records the same entries again. Do this away from the Lambda's scheduled run
-time (`SCHEDULE_EXPRESSION` in `deploy.sh`, daily at noon): download → edit → upload is a read-modify-write, and a run in between would
+time (`SCHEDULE_EXPRESSION` in `deploy.sh`: 05:00, 12:00 and 18:00): download → edit → upload is a read-modify-write, and a run in between would
 have its new `synced`/`tombstones` records overwritten.
 
 The state is shared with the deployed Lambda through S3, so back it up first.
