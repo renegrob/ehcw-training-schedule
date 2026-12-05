@@ -53,6 +53,10 @@ Fields:
                               See docs/cancelling.md.
                       KEEP    keep both
                       SHADOW  keep the PDF event but recolour it Graphite (8)
+                    Like replaces like: a myice game supersedes only a plan
+                    game, a myice training only a plan training; a cross-kind
+                    overlap keeps both (counted as "kept_cross_kind" in the
+                    run output, unclassifiable myice entries as "kept_unknown").
                     Only applies to events myice can replace (regular team
                     trainings and games). Förder trainings and free-skates are
                     never on myice, so a time collision there is ignored and

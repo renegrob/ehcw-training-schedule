@@ -17,7 +17,11 @@ A chain of small single-purpose modules; `sync.py` is the orchestrator.
    (fixed-column report PDF, columns recovered from header x-positions) supplements
    the Wochenplan. See [spielplan.md](spielplan.md).
 5. **`overlap.py`** — reconciles PDF events against existing myice-feed events
-   (`mih-ehc-` prefix from aws-ical-sync). Only `myice_replaceable` events are
+   (`mih_uid_prefix`, `myice-ehc-` from myice-to-calendar-sync). Replacement is
+   like for like: a myice game replaces a plan game, a myice training a plan
+   training; the kind comes from the myice event's `kind` label, else from its
+   iCalUID. Garderobe (prep) and duty entries never count, and a cross-kind
+   overlap keeps both. Only `myice_replaceable` events are
    affected; per-team `mih_overlap` policy is REMOVE / KEEP / SHADOW. Under
    REMOVE the dropped events are reported back and recorded as `superseded`
    (see 8) — myice keeps the slot for good.

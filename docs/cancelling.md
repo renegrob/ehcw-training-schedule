@@ -30,6 +30,51 @@ To get such an event back, remove its uid from `superseded`. Entries are pruned
 once the event day has passed, and the bucket is ignored for teams on
 `KEEP`/`SHADOW` (there the event stays on the calendar anyway).
 
+Only a myice entry of the **same kind** takes a slot over (game ↔ game,
+training ↔ training). Before that rule existed, a plan game under an all-U14 ice
+training was wrongly recorded here, so those entries must be removed by hand.
+
+### Editing the `superseded` bucket
+
+**Deploy the kind-aware sync first** (`./deploy.sh`), or the next scheduled run
+records the same entries again. Do this away from the Lambda's scheduled run
+time (`SCHEDULE_EXPRESSION` in `deploy.sh`, daily at noon): download → edit → upload is a read-modify-write, and a run in between would
+have its new `synced`/`tombstones` records overwritten.
+
+The state is shared with the deployed Lambda through S3, so back it up first.
+Every entry stores the plan event's `date` and `summary` — listing them shows
+exactly what will come back. Run these in one shell (bucket name from
+[deploy.md](deploy.md)):
+
+```bash
+source ./aws-login.sh
+STATE=s3://ehcw-trainings-<account-id>/ehcw-trainings/sync-state.json
+aws s3 cp "$STATE" "${STATE%.json}.backup-$(date +%F).json"
+WORK=$(mktemp -d)/sync-state.json
+aws s3 cp "$STATE" "$WORK"
+
+# List: date, summary, uid
+uv run python -c 'import json,sys; s=json.load(open(sys.argv[1])); [print(v.get("date"), v.get("summary"), k) for k,v in sorted(s.get("superseded",{}).items(), key=lambda kv: kv[1].get("date",""))]' "$WORK"
+```
+
+Then either delete individual entries from `"$WORK"` in an editor, or clear the
+whole bucket — any slot myice genuinely owns is re-detected and re-recorded on
+the next run; only plan events whose myice entry has *already* vanished come back
+(remove those again with a manual delete or a `cancellations` entry):
+
+```bash
+uv run python -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["superseded"]={}; json.dump(s,open(p,"w"),ensure_ascii=False,indent=2)' "$WORK"
+aws s3 cp "$WORK" "$STATE"
+./run-local.sh            # dry run: check the create list before --apply
+```
+
+In the dry run, the games should now be in the create list, and the run output
+should show `kept (cross-kind): <date> <summary>` lines and a non-zero
+`kept_cross_kind`. A line `cross-kind, but held by superseded` means that uid is
+still in the bucket.
+
+Undo: `aws s3 cp "${STATE%.json}.backup-<date>.json" "$STATE"`.
+
 ## Sync state storage
 
 State lives at `SYNC_STATE_URI` — a local path by default, or an `s3://bucket/key`

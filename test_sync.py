@@ -1,13 +1,15 @@
 """Unit tests for sync: UID stability, Google body construction, past-event
 detection, and the create/update/delete/keep-past reconciliation."""
 
+import contextlib
+import io
 import unittest
 from dataclasses import replace
 from unittest import mock
 from datetime import date, datetime
 
 from extract_events import Event, extract_events
-from overlap import REMOVE, resolve_mih_overlap
+from overlap import REMOVE, MihInterval, resolve_mih_overlap
 from test_helpers import CONFIG, build_week, u14a_week39
 import sync
 
@@ -316,10 +318,46 @@ class SupersededByMyiceTest(unittest.TestCase):
         )
         self.uid = sync._uid(self.event, "ehc-wp-")
         self.body = sync.event_to_body(self.event, CONFIG, "ehc-wp-")
-        # A myice booking covering exactly the training slot.
-        self.mih = [(datetime(2099, 1, 1, 9, 0), datetime(2099, 1, 1, 10, 0))]
+        # A myice training booking covering exactly the training slot.
+        self.mih = [self._mih("myice-ehc-training-1")]
         self.state = {"synced": {}, "tombstones": {}, "superseded": {}}
         self.team_config = {**CONFIG, "calendar_id": "cal", "mih_overlap": "REMOVE"}
+
+    @staticmethod
+    def _mih(uid):
+        return MihInterval(
+            datetime(2099, 1, 1, 9, 0), datetime(2099, 1, 1, 10, 0), uid, {})
+
+    def test_cross_kind_keep_is_counted_and_created(self):
+        # A myice game in the training's slot is a different commitment: the
+        # plan training stays, is not superseded, and the keep is reported.
+        res, svc = self._sync_team([self._mih("myice-ehc-game-1")], [])
+        self.assertEqual(res["created"], 1)
+        self.assertEqual(res["kept_cross_kind"], 1)
+        self.assertNotIn(self.uid, self.state["superseded"])
+
+    def test_cross_kind_keep_still_held_by_superseded_is_not_reported_kept(self):
+        # Before the kind rule, a cross-kind overlap was wrongly recorded as
+        # superseded. Until that entry is cleared the event stays out, so the
+        # run must not claim it was kept - it says what holds it instead.
+        self.state["superseded"][self.uid] = {"date": "2099-01-01"}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            res, svc = self._sync_team([self._mih("myice-ehc-game-1")], [])
+        self.assertEqual(res["created"], 0)
+        self.assertEqual(res["kept_cross_kind"], 0)
+        self.assertNotIn("kept (cross-kind)", out.getvalue())
+        self.assertIn("held by superseded", out.getvalue())
+
+    def test_unknown_keep_is_counted(self):
+        res, svc = self._sync_team([self._mih("mih-ehc-PP1")], [])
+        self.assertEqual(res["kept_unknown"], 1)
+        self.assertEqual(res["created"], 1)
+
+    def test_counts_are_zero_when_nothing_overlaps(self):
+        res, svc = self._sync_team([], [])
+        self.assertEqual(res["kept_cross_kind"], 0)
+        self.assertEqual(res["kept_unknown"], 0)
 
     def test_drop_is_recorded_with_date_and_summary(self):
         sync._record_superseded(self.state, [self.event], "ehc-wp-")

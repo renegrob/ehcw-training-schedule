@@ -376,11 +376,16 @@ def sync_team(service, config: dict, pdfs, dry_run: bool, state=None) -> dict:
     # Resolve overlaps with the authoritative myice feed.
     policy = validate_policy(config.get("mih_overlap", KEEP))
     superseded = 0
+    kept_cross_kind: list[Event] = []
+    kept_unknown: list[tuple[Event, list[str]]] = []
     if policy != KEEP:
         removed: list[Event] = []
         try:
             intervals = _mih_intervals(service, config, events)
-            events = resolve_mih_overlap(events, intervals, policy, removed=removed)
+            events = resolve_mih_overlap(
+                events, intervals, policy, removed=removed,
+                kept_cross_kind=kept_cross_kind, kept_unknown=kept_unknown,
+            )
         except Exception as exc:  # never abort a sync over overlap lookup
             print(f"  WARN: myice overlap check failed: {exc}")
         if policy == REMOVE:
@@ -392,6 +397,23 @@ def sync_team(service, config: dict, pdfs, dry_run: bool, state=None) -> dict:
             # is deliberately ignored.
             _record_superseded(state, removed, uid_prefix)
             events, superseded = _drop_superseded(events, state, uid_prefix)
+
+        # Only a myice entry of the same kind replaces a plan event, so e.g. a
+        # U14-A game under an all-U14 ice training stays. Say so, so the run
+        # shows it rather than leaving it to be inferred from the calendar -
+        # but never claim "kept" for an event the superseded bucket still
+        # holds back (one recorded before kinds were compared).
+        held = (state.get("superseded") or {}) if policy == REMOVE else {}
+        for event in list(kept_cross_kind):
+            if _uid(event, uid_prefix) in held:
+                kept_cross_kind.remove(event)
+                print(f"  cross-kind, but held by superseded (see docs/cancelling.md): "
+                      f"{event.day_date} {event.summary}")
+            else:
+                print(f"  kept (cross-kind): {event.day_date} {event.summary}")
+        for event, uids in kept_unknown:
+            print(f"  WARN: kept, unclassifiable myice entries: "
+                  f"{event.day_date} {event.summary} <- {', '.join(uids)}")
 
     # Manually cancelled events: drop them here so reconcile deletes any that
     # are still on the calendar and never re-creates them.
@@ -414,6 +436,8 @@ def sync_team(service, config: dict, pdfs, dry_run: bool, state=None) -> dict:
     result["errors"] = sum(1 for e in events if e.is_error)
     result["cancelled"] = cancelled
     result["superseded"] = superseded
+    result["kept_cross_kind"] = len(kept_cross_kind)
+    result["kept_unknown"] = len(kept_unknown)
     result.update(spielplan_stats)
     return result
 

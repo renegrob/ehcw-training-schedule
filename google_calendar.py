@@ -12,6 +12,8 @@ from pathlib import Path
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
+from overlap import MihInterval
+
 SSM_PARAM_NAME = os.environ.get("SSM_PARAM_NAME", "/ical-sync/google-service-account")
 # For local test runs: a service-account JSON key on disk is used if present,
 # so no AWS access is needed. Defaults to a gitignored file in the project root.
@@ -56,15 +58,16 @@ def list_event_intervals(
     time_min: datetime,
     time_max: datetime,
     exclude_prefix: str | None = None,
-) -> list[tuple[datetime, datetime]]:
-    """Returns (start, end) intervals of events on `calendar_id` whose iCalUID
-    starts with `uid_prefix` (e.g. the myice feed), within the given window.
-    Used to detect overlaps with PDF-derived events.
+) -> list[MihInterval]:
+    """Returns the events on `calendar_id` whose iCalUID starts with
+    `uid_prefix` (e.g. the myice feed), within the given window, as
+    MihInterval(start, end, uid, private extendedProperties). The uid and
+    properties let overlap.py tell a myice game from a training.
 
     `exclude_prefix` drops events whose iCalUID starts with it - needed when the
     myice prefix is itself a prefix of our own events' prefix (e.g. myice "ehc-"
     vs our "ehc-wp-"), so we never mistake our own events for myice ones."""
-    intervals: list[tuple[datetime, datetime]] = []
+    intervals: list[MihInterval] = []
     page_token = None
     while True:
         resp = (
@@ -86,7 +89,10 @@ def list_event_intervals(
                 continue
             if exclude_prefix and uid.startswith(exclude_prefix):
                 continue
-            intervals.append((_parse_edge(event["start"]), _parse_edge(event["end"])))
+            props = event.get("extendedProperties", {}).get("private", {})
+            intervals.append(MihInterval(
+                _parse_edge(event["start"]), _parse_edge(event["end"]), uid, props,
+            ))
         page_token = resp.get("nextPageToken")
         if not page_token:
             break
