@@ -46,9 +46,17 @@ Fields:
   mih_overlap      (default: "KEEP") - what to do with a PDF event that
                     overlaps an existing myice event (uid_prefix "mih-ehc-")
                     already on the calendar. The myice entry is authoritative:
-                      REMOVE  drop the PDF event
+                      REMOVE  drop the PDF event - permanently: the uid is
+                              recorded as "superseded" so it does not come
+                              back if the myice entry itself later disappears
+                              (that means the player was reported absent).
+                              See docs/cancelling.md.
                       KEEP    keep both
                       SHADOW  keep the PDF event but recolour it Graphite (8)
+                    Like replaces like: a myice game supersedes only a plan
+                    game, a myice training only a plan training; a cross-kind
+                    overlap keeps both (counted as "kept_cross_kind" in the
+                    run output, unclassifiable myice entries as "kept_unknown").
                     Only applies to events myice can replace (regular team
                     trainings and games). Förder trainings and free-skates are
                     never on myice, so a time collision there is ignored and
