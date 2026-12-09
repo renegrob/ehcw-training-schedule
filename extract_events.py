@@ -18,14 +18,19 @@ timed session becomes its own event:
       bare-time sibling cell.
 
   Game (activity code MS/FS/ZC/TU/PO):
-    * the code + time is picked up from whichever slot holds it; home when it
-      is in Halle, away otherwise.
+    * the code + time is picked up from whichever slot holds it. A game is
+      away when it has a transport note (trsp) or a venue name in Halle,
+      otherwise it is a home game - slot position alone does not decide it
+      (Wochenplan-50 puts a home game's "ZC 1700" in Away, with no transport).
     * Halle names the venue/town (e.g. "Küssnacht") and Feld the opponent
       (e.g. "Innerschwyz").
 
-Slot position does NOT encode an outdoor field - the plan marks outdoor
-explicitly with the word "Aussen". Games list only a start time, so a default
-duration is assumed. Days with content but no parseable time become all-day
+Rink: Halle is the indoor rink and Feld the outdoor rink. An on-ice training
+(ET/TH) coded in Feld, and a home game whose code is in Feld, get the place
+"Aussenfeld". For a home game the code's row decides, not the opponent's
+(code in Halle + opponent in Feld was indoors, e.g. Wochenplan-43 vs
+Rheintal); a home game coded in Away has no known rink. Games list only a
+start time, so a default duration is assumed. Days with content but no parseable time become all-day
 events (the real time lives in another team's row, e.g. a joint U12 game).
 "Car" is Swiss-German for a coach/bus and is normalised to "Bus".
 """
@@ -52,6 +57,10 @@ DEFAULT_TRANSPORT_ICONS = {
 
 GAME_CODES = {"MS", "FS", "ZC", "TU", "PO"}
 TRAINING_CODES = {"ET", "TT", "TH", "TRL"}
+# On-ice training codes: only these can be on the outdoor rink (TT is dry land).
+ICE_TRAINING_CODES = {"ET", "TH"}
+# Location of a session in the Feld row, i.e. on the outdoor rink.
+OUTDOOR_PLACE = "Aussenfeld"
 
 # Activity-code -> full word. Seeded from the legend printed on each plan, but
 # kept here as the source of truth (the in-PDF legend text is occasionally
@@ -102,7 +111,7 @@ class Event:
     summary: str
     all_day: bool = False
     is_game: bool = False  # games are tentative (a heads-up), not confirmed
-    is_home: bool = False  # games only: at our home rink vs away (code in Halle)
+    is_home: bool = False  # games only: at our home rink (no transport, no venue)
     is_error: bool = False  # a fail-loud marker, not a real training/game
     # A myice booking may later replace this event (regular team-row trainings
     # and games): such events are marked tentative and are dropped when a myice
@@ -280,7 +289,10 @@ def _build_day_events(
     scheduler is inconsistent, e.g. Wochenplan-40 puts most trainings in Feld),
     and a day can carry more than one timed session. So each cell is inspected
     for a code, and every timed session yields its own event. Slot position
-    only decides game home/away (Halle) and venue/opponent (Halle/Feld)."""
+    decides the rink (Feld = outdoor, Halle = indoor) for ice trainings and
+    for home games by the row holding the code, and an away game's
+    venue/opponent (Halle/Feld); home/away comes from whether there is a
+    transport note or a venue."""
     if not (cells.halle.art or cells.feld.art or cells.away.art):
         return []  # completely empty day
 
@@ -298,19 +310,21 @@ def _build_day_events(
     used: set[str] = set()  # slots already consumed as a session/venue/opponent
 
     # --- Games: a game code in any slot. Venue = Halle name, opponent = Feld name;
-    #     home when the code is in Halle, away otherwise. ---
+    #     away when there is a transport note or a venue, home otherwise. ---
     venue = halle.leftover if halle.type_code is None else ""
     opponent = feld.leftover if feld.type_code is None else ""
+    is_home = not (venue or transport_of(set(order)))
     for slot in order:
         a = parsed[slot]
         if a.type_code not in GAME_CODES:
             continue
         specs.append(dict(
             kind="game", type_label=a.type_code,
-            type_full=TYPE_MAP.get(a.type_code, a.type_code), place=venue,
+            type_full=TYPE_MAP.get(a.type_code, a.type_code),
+            place=venue or (OUTDOOR_PLACE if is_home and slot == "feld" else ""),
             opponent=opponent, start=a.start, end=a.end,
             notes=[f"Gegner: {opponent}"] if opponent else [],
-            is_game=True, is_home=(slot == "halle"), myice_replaceable=True,
+            is_game=True, is_home=is_home, myice_replaceable=True,
             fmt=game_summary_format, own=set(order),
         ))
         used.add(slot)
@@ -327,7 +341,8 @@ def _build_day_events(
         if a.type_code in TRAINING_CODES and a.start is not None:
             specs.append(dict(
                 kind="training", type_label=a.type_code,
-                type_full=TYPE_MAP.get(a.type_code, a.type_code), place="",
+                type_full=TYPE_MAP.get(a.type_code, a.type_code),
+                place=OUTDOOR_PLACE if slot == "feld" and a.type_code in ICE_TRAINING_CODES else "",
                 opponent="", start=a.start, end=a.end, notes=[], is_game=False,
                 is_home=False, myice_replaceable=True, fmt=summary_format,
                 own={slot},
@@ -369,8 +384,9 @@ def _build_day_events(
 
     # A single training may name a place in an unused Feld/Halle cell (e.g.
     # Halle "ET 1715-1815" + Feld "Wallrüti"). On a game day those cells are the
-    # venue/opponent, so a training then has no place of its own.
-    if primary is not None and not is_game_day:
+    # venue/opponent, so a training then has no place of its own. A training
+    # already on the outdoor rink keeps that; the cell becomes a note.
+    if primary is not None and not is_game_day and not primary["place"]:
         for slot in ("feld", "halle"):
             a = parsed[slot]
             if (slot not in used and a.type_code is None and a.start is None
