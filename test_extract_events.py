@@ -129,7 +129,19 @@ class HomeAwayGameTest(unittest.TestCase):
         # venue and no transport -> played at home, not away.
         e = self._game(cells(0, ("", "", ""), ("Glarus", "", ""), ("ZC 1700", "", "")))
         self.assertTrue(e.is_home)
+        self.assertEqual(e.place, "")  # rink unknown when the code is in Away
         self.assertEqual(e.summary, "🏠 ZC vs Glarus")
+
+    def test_home_game_code_in_feld_is_on_the_outdoor_rink(self):
+        # Wochenplan-50, U14 Top Sunday: Feld = "ZC 1100" G6, Away = "Argovia" G4.
+        e = self._game(cells(0, ("", "", ""), ("ZC 1100", "6", ""), ("Argovia", "4", "")))
+        self.assertTrue(e.is_home)
+        self.assertEqual(e.place, "Aussenfeld")
+
+    def test_home_game_code_in_halle_is_indoors_despite_opponent_in_feld(self):
+        # Wochenplan-43 U14 A vs Rheintal was indoors: the code's row decides.
+        e = self._game(cells(0, ("MS 1130", "6", ""), ("Rheintal", "4", ""), ("", "", "")))
+        self.assertEqual(e.place, "")
 
     def test_away_game_train_icon(self):
         # Wochenplan-47: away game in Arosa by train ("Zug").
@@ -201,6 +213,22 @@ class CodeInAnyRowTest(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].place, "Wallrüti")
         self.assertEqual(events[0].type, "ET")
+
+    def test_ice_training_in_feld_is_on_the_outdoor_rink(self):
+        # Feld = outdoor rink, Halle = indoor rink (Wochenplan-50 U14 A Tue/Wed).
+        feld = self._events(cells(0, ("", "", ""), ("ET 1645-1800", "5/6", ""), ("", "s2", "")))
+        halle = self._events(cells(0, ("ET 1615-1715", "5/6", ""), ("", "s2", ""), ("", "", "")))
+        self.assertEqual(feld[0].place, "Aussenfeld")
+        self.assertEqual(halle[0].place, "")
+        # Wochenplan-50 U14 A Thu: a Halle remark must not override the rink.
+        thu = self._events(cells(0, ("Torhüter", "", ""), ("ET 1915-2010", "6", ""), ("", "s1", "")))
+        self.assertEqual(thu[0].place, "Aussenfeld")
+        self.assertIn("Halle: Torhüter", thu[0].notes)
+
+    def test_dry_training_in_feld_has_no_rink(self):
+        # TT = Trockentraining, off the ice - the outdoor rink does not apply.
+        events = self._events(cells(0, ("", "", ""), ("TT 1700-1800", "", ""), ("", "", "")))
+        self.assertEqual(events[0].place, "")
 
     def test_training_and_game_same_day(self):
         # Halle ET training + Away MS game (opponent in Feld) -> both emitted.

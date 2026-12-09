@@ -10,7 +10,8 @@ A chain of small single-purpose modules; `sync.py` is the orchestrator.
    a `WeekPlan`: per team, per weekday, three sub-cells (Halle / Feld / Away).
 3. **`extract_events.py`** — turns a `WeekPlan` into `Event`s for one configured
    team. Owns the Halle/Feld/Away semantics (they mean different things for
-   trainings vs games), the `Event` dataclass, `TYPE_MAP`, `_make_event`,
+   trainings vs games; Halle = indoor rink, Feld = outdoor rink, which becomes
+   the place "Aussenfeld"), the `Event` dataclass, `TYPE_MAP`, `_make_event`,
    `_error_event`, and `safe_extract` (a broken/renamed PDF becomes a loud
    `⚠️ FEHLER` all-day event, never a silent gap). Sets `Event.myice_replaceable`.
 4. **`parse_spielplan.py`** + **`spielplan_events.py`** — the season Spielplan
