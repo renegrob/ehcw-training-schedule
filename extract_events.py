@@ -18,8 +18,10 @@ timed session becomes its own event:
       bare-time sibling cell.
 
   Game (activity code MS/FS/ZC/TU/PO):
-    * the code + time is picked up from whichever slot holds it; home when it
-      is in Halle, away otherwise.
+    * the code + time is picked up from whichever slot holds it. A game is
+      away when it has a transport note (trsp) or a venue name in Halle,
+      otherwise it is a home game - slot position alone does not decide it
+      (Wochenplan-50 puts a home game's "ZC 1700" in Away, with no transport).
     * Halle names the venue/town (e.g. "Küssnacht") and Feld the opponent
       (e.g. "Innerschwyz").
 
@@ -102,7 +104,7 @@ class Event:
     summary: str
     all_day: bool = False
     is_game: bool = False  # games are tentative (a heads-up), not confirmed
-    is_home: bool = False  # games only: at our home rink vs away (code in Halle)
+    is_home: bool = False  # games only: at our home rink (no transport, no venue)
     is_error: bool = False  # a fail-loud marker, not a real training/game
     # A myice booking may later replace this event (regular team-row trainings
     # and games): such events are marked tentative and are dropped when a myice
@@ -280,7 +282,8 @@ def _build_day_events(
     scheduler is inconsistent, e.g. Wochenplan-40 puts most trainings in Feld),
     and a day can carry more than one timed session. So each cell is inspected
     for a code, and every timed session yields its own event. Slot position
-    only decides game home/away (Halle) and venue/opponent (Halle/Feld)."""
+    only decides a game's venue/opponent (Halle/Feld); home/away comes from
+    whether there is a transport note or a venue."""
     if not (cells.halle.art or cells.feld.art or cells.away.art):
         return []  # completely empty day
 
@@ -298,9 +301,10 @@ def _build_day_events(
     used: set[str] = set()  # slots already consumed as a session/venue/opponent
 
     # --- Games: a game code in any slot. Venue = Halle name, opponent = Feld name;
-    #     home when the code is in Halle, away otherwise. ---
+    #     away when there is a transport note or a venue, home otherwise. ---
     venue = halle.leftover if halle.type_code is None else ""
     opponent = feld.leftover if feld.type_code is None else ""
+    is_home = not (venue or transport_of(set(order)))
     for slot in order:
         a = parsed[slot]
         if a.type_code not in GAME_CODES:
@@ -310,7 +314,7 @@ def _build_day_events(
             type_full=TYPE_MAP.get(a.type_code, a.type_code), place=venue,
             opponent=opponent, start=a.start, end=a.end,
             notes=[f"Gegner: {opponent}"] if opponent else [],
-            is_game=True, is_home=(slot == "halle"), myice_replaceable=True,
+            is_game=True, is_home=is_home, myice_replaceable=True,
             fmt=game_summary_format, own=set(order),
         ))
         used.add(slot)

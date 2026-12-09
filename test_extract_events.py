@@ -124,6 +124,19 @@ class HomeAwayGameTest(unittest.TestCase):
         self.assertEqual(e.place, "SLA Zürich")
         self.assertEqual(e.summary, "🚗 ZC vs Thalwil SLA Zürich")
 
+    def test_home_game_code_in_away_slot_without_transport(self):
+        # Wochenplan-50, U14 A Sunday: Feld = "Glarus", Away = "ZC 1700", no
+        # venue and no transport -> played at home, not away.
+        e = self._game(cells(0, ("", "", ""), ("Glarus", "", ""), ("ZC 1700", "", "")))
+        self.assertTrue(e.is_home)
+        self.assertEqual(e.summary, "🏠 ZC vs Glarus")
+
+    def test_away_game_train_icon(self):
+        # Wochenplan-47: away game in Arosa by train ("Zug").
+        e = self._game(cells(0, ("Arosa", "", ""), ("Arosa", "", ""), ("MS 1600", "", "Zug")))
+        self.assertFalse(e.is_home)
+        self.assertEqual(e.summary, "🚆 MS vs Arosa Arosa")
+
     def test_away_game_coach_icon_for_swiss_car(self):
         # "Car" is a coach in Swiss usage -> bus icon (normalised to "Bus").
         e = self._game(cells(0, ("Chur", "", ""), ("Bündner", "", ""), ("MS 1400", "", "Car")))
