@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from cancellations import apply_cancellations
-from extract_events import Event, safe_extract
+from extract_events import Event
 from fetch_plans import latest_local_pdfs, week_key_from_name
 from google_calendar import get_calendar_service, list_event_intervals
 from overlap import (
@@ -31,7 +31,7 @@ from overlap import (
     resolve_mih_overlap,
     validate_policy,
 )
-from spielplan_events import covered_dates, spielplan_supplement
+from team_events import build_team_events
 import sync_state
 
 try:
@@ -75,6 +75,9 @@ def _uid(event: Event, uid_prefix: str) -> str:
     entries to their new UID by date+summary, e.g. via a throwaway script
     using this function) - don't just deploy and let --apply re-create
     everything."""
+    if event.identity:  # a SIHF game: keyed by its game id, nothing else
+        digest = hashlib.sha1(event.identity.encode("utf-8")).hexdigest()[:20]
+        return f"{uid_prefix}{digest}"
     filename, sep, rest = event.source.partition("/")
     stable_source = week_key_from_name(filename) + sep + rest
     identity = "|".join(
@@ -359,19 +362,12 @@ def sync_team(service, config: dict, pdfs, dry_run: bool, state=None) -> dict:
     if state is None:
         state = {"synced": {}, "tombstones": {}, "superseded": {}}
 
-    events: list[Event] = []
-    for pdf in pdfs:
-        events.extend(safe_extract(pdf, config))
-
-    # Fill the gaps around the Wochenplan from the team's season Spielplan:
-    # future games it doesn't cover yet, and markers for games missing from a
-    # week it does cover (probable cancellations). The Wochenplan wins wherever
-    # it has a game, so this only adds, never overrides.
+    # Wochenplan events, SIHF game details, and the game schedule's events for
+    # the days around the Wochenplan (see team_events.py).
     today = datetime.now(ZoneInfo(tzname)).date()
-    extra, spielplan_stats = spielplan_supplement(
-        config, events, covered_dates(pdfs), today
+    events, spielplan_stats = build_team_events(
+        config, pdfs, today, sihf_cache=state.setdefault("sihf_cache", {})
     )
-    events.extend(extra)
 
     # Resolve overlaps with the authoritative myice feed.
     policy = validate_policy(config.get("mih_overlap", KEEP))

@@ -9,7 +9,8 @@ calendar IDs) and list one entry per team. Each pairs an *exact* team label (e.g
 
 `sync_configs_example.py` documents every field, including `game_summary_format`
 (games are a tentative heads-up), `mih_overlap` (`REMOVE` | `KEEP` | `SHADOW`) for
-events that overlap the myice feed, `spielplan_mode`, and `cancellations`. All entry
+events that overlap the myice feed, `sihf` (the team in the SIHF game center),
+`spielplan_mode`, and `cancellations`. All entry
 points fall back to importing `sync_configs_example` when `sync_configs` is absent,
 so scripts still run without a private config.
 

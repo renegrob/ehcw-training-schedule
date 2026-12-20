@@ -1,24 +1,26 @@
 """
-Supplements the Wochenplan-derived events with a team's season Spielplan.
+Fills the days around the Wochenplan from a team's combined game schedule
+(see game_schedule.py - SIHF, or the season Spielplan PDF as fallback).
 
-The Wochenplan is authoritative and always more recent, so within any week it
-covers it wins outright. The Spielplan only fills the gaps around it:
+The Wochenplan's own game events get their SIHF details elsewhere
+(game_details.py); this module only adds events for days that have no
+Wochenplan game:
 
-  * A Spielplan game on a date **beyond** the downloaded Wochenplan window has
-    no Wochenplan counterpart yet, so it becomes a tentative ("provisional")
-    game entry - a heads-up that is superseded the moment that week's
-    Wochenplan appears (the Wochenplan game then takes over under its own UID,
-    and this one is reconciled away).
+  * A game on a date **beyond** the downloaded Wochenplan window has no
+    Wochenplan counterpart yet, so it becomes a tentative ("provisional") game
+    entry - superseded the moment that week's Wochenplan appears (the
+    Wochenplan game then takes over under its own UID, and this one is
+    reconciled away). Games SIHF lists as cancelled are skipped.
 
-  * A Spielplan game whose week **is** covered by a Wochenplan, but which has no
-    game in it that day, has probably been cancelled or moved. That is surfaced
-    as a loud all-day marker (same visible, fail-loud spirit as the extraction
-    error markers) so a human notices - never silently created.
-
-Never raises: a missing/broken Spielplan yields a visible error marker instead
-of vanishing, matching extract_events' fail-loud approach.
+  * A game whose week **is** covered by a Wochenplan, but which has no game in
+    it that day:
+      - from SIHF, not cancelled: created as a game, noted "Nicht im
+        Wochenplan" (SIHF decides whether a game takes place);
+      - from the Spielplan PDF: probably cancelled or moved, surfaced as a loud
+        all-day marker so a human notices - never silently created.
 """
 
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -26,42 +28,16 @@ from extract_events import (
     DEFAULT_AWAY_LABEL,
     DEFAULT_HOME_LABEL,
     DEFAULT_TRANSPORT_ICONS,
+    OUTDOOR_PLACE,
     TYPE_MAP,
     Event,
-    _error_event,
     _make_event,
 )
-from fetch_plans import DOWNLOAD_DIR
 from parse_plan import WEEKDAYS, parse_week
-from parse_spielplan import DEFAULT_CLUB_NAME, SpielplanGame, parse_spielplan
+from scheduled_game import CANCELLED, SIHF, ScheduledGame
 
 # Tomato - the loud colour the sync also uses for error markers.
 MARKER_COLOR_ID = "11"
-
-# Per-team Spielplan policy (config "spielplan_mode"):
-#   IGNORE   - never use the Spielplan (skip the supplement entirely)
-#   OPTIONAL - use it if found, no-op if the team has none (default)
-#   REQUIRE  - a missing Spielplan is an error (a loud marker), not silence
-IGNORE, OPTIONAL, REQUIRE = "IGNORE", "OPTIONAL", "REQUIRE"
-_MODES = {IGNORE, OPTIONAL, REQUIRE}
-DEFAULT_MODE = OPTIONAL
-
-
-def find_spielplan(
-    team: str, config: dict, download_dir: Path = DOWNLOAD_DIR
-) -> Path | None:
-    """The Spielplan PDF for a team: an explicit config `spielplan` path wins,
-    otherwise a downloads/ file whose name contains the team label. Returns None
-    when the team has no Spielplan (the supplement is then a no-op)."""
-    explicit = config.get("spielplan")
-    if explicit:
-        path = Path(explicit)
-        return path if path.exists() else None
-    for path in sorted(download_dir.glob("Spielplan*.pdf")):
-        if team.lower() in path.stem.lower():
-            return path
-    return None
-
 
 def covered_dates(pdfs: list[Path]) -> set[date]:
     """Every calendar day the downloaded Wochenplans cover (whole weeks)."""
@@ -84,20 +60,33 @@ def _town(place: str) -> str:
     return place
 
 
-def _game_event(source: str, team: str, config: dict, g: SpielplanGame) -> Event:
+def game_identity(team_slug: str, g: ScheduledGame) -> str | None:
+    """The calendar identity of a SIHF game (None for a PDF game): SIHF is
+    the primary source for games, so its game id keys the event."""
+    return f"SIHF/{team_slug}/{g.game_id}" if g.source == SIHF else None
+
+
+def _game_event(
+    source: str, team: str, config: dict, g: ScheduledGame, extra_notes: tuple[str, ...] = ()
+) -> Event:
     game_fmt = config.get(
         "game_summary_format", config.get("summary_format", "{type} {place} {time}")
     )
-    # Mirror the Wochenplan: away games show the venue town, home games none.
-    place = "" if g.is_home else _town(g.place)
+    # Mirror the Wochenplan: away games show the venue town, home games none
+    # (or the outdoor rink).
+    if g.is_home:
+        place = OUTDOOR_PLACE if g.is_outdoor else ""
+    else:
+        place = _town(g.place)
     venue = ", ".join(p for p in (g.rink, g.place) if p)
     notes = [f"Gegner: {g.opponent}"]
     if venue:
         notes.append(f"Ort: {venue}")
     if g.round:
         notes.append(f"Spielrunde {g.round}")
-    notes.append("Provisorisch (aus Spielplan)")
-    return _make_event(
+    notes.extend(extra_notes)
+    notes.append("Quelle: SIHF" if g.source == SIHF else "Provisorisch (aus Spielplan)")
+    event = _make_event(
         source,
         WEEKDAYS[g.date.weekday()],
         g.date,
@@ -119,9 +108,10 @@ def _game_event(source: str, team: str, config: dict, g: SpielplanGame) -> Event
         transport_icons=config.get("transport_icons", DEFAULT_TRANSPORT_ICONS),
         myice_replaceable=True,
     )
+    return replace(event, identity=game_identity(team.replace(" ", "-"), g))
 
 
-def _cancellation_marker(source: str, g: SpielplanGame) -> Event:
+def _cancellation_marker(source: str, g: ScheduledGame) -> Event:
     """A loud, all-day heads-up that a Spielplan game is missing from the
     Wochenplan covering its week - probably cancelled or moved."""
     return Event(
@@ -154,81 +144,57 @@ def _cancellation_marker(source: str, g: SpielplanGame) -> Event:
     )
 
 
-def spielplan_supplement(
+def schedule_supplement(
     config: dict,
+    games: list[ScheduledGame],
     wp_events: list[Event],
     covered: set[date],
     today: date,
-    download_dir: Path = DOWNLOAD_DIR,
 ) -> tuple[list[Event], dict]:
-    """Extra events to add for one team: future Spielplan games plus
-    cancellation markers. Returns (events, stats). Never raises - a broken or
-    missing Spielplan surfaces as a visible error marker instead of silence.
+    """Extra events for one team's days without a Wochenplan game. Returns
+    (events, stats).
 
     `covered` is the set of days the Wochenplans cover; `wp_events` are that
     team's already-extracted Wochenplan events (only their game days matter).
-    `today` gates cancellation markers so past games aren't flagged."""
+    `today` gates covered-week additions so past games are left alone."""
     team = config["team"]
     team_slug = team.replace(" ", "-")
-    club = config.get("club_name", DEFAULT_CLUB_NAME)
-
-    mode = str(config.get("spielplan_mode", DEFAULT_MODE)).upper()
-    if mode == IGNORE:
-        return [], {"spielplan": None, "spielplan_mode": IGNORE}
-    if mode not in _MODES:
-        allowed = ", ".join(sorted(_MODES))
-        return [
-            _error_event(
-                f"?/{team_slug}", None,
-                f"Ungültiger spielplan_mode {mode!r} (erlaubt: {allowed})",
-            )
-        ], {"spielplan": None, "spielplan_mode": mode, "error": "invalid mode"}
-
-    path = find_spielplan(team, config, download_dir)
-    if path is None:
-        stats = {"spielplan": None, "spielplan_mode": mode}
-        if mode == REQUIRE:
-            return [
-                _error_event(
-                    f"Spielplan?/{team_slug}", None,
-                    f"Spielplan für Team {team!r} erforderlich, aber nicht gefunden",
-                )
-            ], {**stats, "error": "missing"}
-        return [], stats
-
-    source = f"{path.name}/{team_slug}"
-    try:
-        plan = parse_spielplan(path, club_name=club)
-    except Exception as exc:
-        return [_error_event(source, None, f"Spielplan nicht lesbar: {exc}")], {
-            "spielplan": path.name,
-            "spielplan_mode": mode,
-            "error": str(exc),
-        }
-
-    wp_game_dates = {e.day_date for e in wp_events if e.is_game and not e.is_error}
+    real_games = [e for e in wp_events if e.is_game and not e.is_error]
+    wp_game_dates = {e.day_date for e in real_games}
+    # SIHF games game_details already merged with a Wochenplan game.
+    merged = {e.identity for e in real_games if e.identity}
 
     events: list[Event] = []
-    future = cancelled = covered_skip = 0
-    for g in plan.games:
-        if g.date in wp_game_dates:
-            covered_skip += 1  # Wochenplan already has this game -> it wins
+    future = cancelled = covered_skip = sihf_added = 0
+    for g in games:
+        # A SIHF game is in the Wochenplan only if game_details matched it (a
+        # second game that day is not); a PDF game whenever that day has one.
+        in_wochenplan = (
+            game_identity(team_slug, g) in merged if g.source == SIHF
+            else g.date in wp_game_dates
+        )
+        if in_wochenplan:
+            covered_skip += 1
             continue
-        if g.date in covered:
-            # Its week is covered but the game isn't in it -> probable cancel.
-            if g.date >= today:
-                events.append(_cancellation_marker(source, g))
-                cancelled += 1
-            else:
-                covered_skip += 1  # past & gone: nothing to do
-        else:
+        source = f"{SIHF if g.source == SIHF else 'Spielplan'}/{team_slug}"
+        if g.source == SIHF and g.status == CANCELLED:
+            continue  # called off - nothing to show
+        if g.date not in covered:
             events.append(_game_event(source, team, config, g))
             future += 1
+        elif g.date < today:
+            covered_skip += 1  # past & gone: nothing to do
+        elif g.source == SIHF:
+            events.append(_game_event(source, team, config, g, ("Nicht im Wochenplan",)))
+            sihf_added += 1
+        else:
+            # Its week is covered but the game isn't in it -> probable cancel.
+            events.append(_cancellation_marker(source, g))
+            cancelled += 1
 
     return events, {
-        "spielplan": path.name,
-        "spielplan_mode": mode,
         "spielplan_future": future,
         "spielplan_cancelled": cancelled,
         "spielplan_covered": covered_skip,
+        "sihf_added": sihf_added,
     }

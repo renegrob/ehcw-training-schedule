@@ -1,6 +1,6 @@
 """
 Parses a season "Spielplan" PDF (one team's full-season game list) into a list
-of SpielplanGame entries.
+of ScheduledGame entries.
 
 Unlike the Wochenplan, the Spielplan is not a vector-lined table - pdfplumber's
 find_tables() returns nothing - but it is a fixed-column report. We recover the
@@ -27,6 +27,8 @@ from pathlib import Path
 
 import pdfplumber
 
+from scheduled_game import ScheduledGame
+
 DEFAULT_CLUB_NAME = "EHC Winterthur"
 
 # Header labels that open each logical column, in order. Their x-positions are
@@ -44,28 +46,10 @@ _TEAM_RE = re.compile(r"#(\d+)\s*\|\s*(.+)")
 
 
 @dataclass
-class SpielplanGame:
-    game_id: str
-    date: date
-    time: str | None  # "HH:MM", or None if no anspielzeit given
-    weekday: str  # raw from the plan, e.g. "Sat"
-    round: str | None
-    group: str  # e.g. "OS Gruppe 2", "OS Züricup Gruppe 1"
-    is_home: bool
-    home_team: str
-    away_team: str
-    opponent: str  # the non-club side
-    rink: str  # Eisbahn (venue)
-    place: str  # Ort (town, + canton)
-    game_type: str  # activity code: "ZC" for Züri-Cup, else "MS"
-    source_name: str
-
-
-@dataclass
 class Spielplan:
     source_name: str
     club_name: str
-    games: list[SpielplanGame]
+    games: list[ScheduledGame]
 
 
 def _group_lines(words: list[dict]) -> list[list[dict]]:
@@ -123,7 +107,7 @@ def _game_type(group: str) -> str:
     return "MS"
 
 
-def _parse_row(cells: list[str], club_name: str, source_name: str) -> SpielplanGame | None:
+def _parse_row(cells: list[str], club_name: str, source_name: str) -> ScheduledGame | None:
     text = " ".join(cells)
     # A data row starts with a numeric Spiel id; header/footer lines don't.
     id_match = re.match(r"\s*(\d{5,})\b", cells[0])
@@ -159,7 +143,7 @@ def _parse_row(cells: list[str], club_name: str, source_name: str) -> SpielplanG
     is_home = club_name.lower() in home_team.lower()
     opponent = away_team if is_home else home_team
 
-    return SpielplanGame(
+    return ScheduledGame(
         game_id=id_match.group(1),
         date=game_date,
         time=time,
@@ -174,6 +158,7 @@ def _parse_row(cells: list[str], club_name: str, source_name: str) -> SpielplanG
         place=place,
         game_type=_game_type(text),
         source_name=source_name,
+        is_outdoor="aussenfeld" in rink.lower(),
     )
 
 
@@ -183,7 +168,7 @@ def parse_spielplan(
     pdf_path = Path(pdf_path)
     source_name = pdf_path.name
 
-    games: list[SpielplanGame] = []
+    games: list[ScheduledGame] = []
     with pdfplumber.open(pdf_path) as pdf:
         starts: list[float] | None = None
         for page in pdf.pages:

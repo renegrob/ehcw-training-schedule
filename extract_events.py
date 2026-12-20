@@ -120,6 +120,10 @@ class Event:
     # confirmed and survive overlap resolution untouched.
     myice_replaceable: bool = True
     color_id: str | None = None  # per-event colour override (else config default)
+    # Stable identity for sync._uid when the event stands for a SIHF game
+    # ("SIHF/<team>/<game id>"): the same calendar event from the provisional
+    # entry through the Wochenplan week, whatever SIHF changes about it.
+    identity: str | None = None
     notes: list[str] = field(default_factory=list)
 
     def start_datetime(self) -> datetime:

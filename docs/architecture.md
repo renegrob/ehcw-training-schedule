@@ -14,9 +14,17 @@ A chain of small single-purpose modules; `sync.py` is the orchestrator.
    the place "Aussenfeld"), the `Event` dataclass, `TYPE_MAP`, `_make_event`,
    `_error_event`, and `safe_extract` (a broken/renamed PDF becomes a loud
    `⚠️ FEHLER` all-day event, never a silent gap). Sets `Event.myice_replaceable`.
-4. **`parse_spielplan.py`** + **`spielplan_events.py`** — the season Spielplan
-   (fixed-column report PDF, columns recovered from header x-positions) supplements
-   the Wochenplan. See [spielplan.md](spielplan.md).
+4. **Game schedule** — see [spielplan.md](spielplan.md). Two readers produce the
+   neutral `ScheduledGame` (`scheduled_game.py`): **`sihf_schedule.py`** (the SIHF
+   game-center CSV export) and **`parse_spielplan.py`** (the season Spielplan PDF,
+   a fixed-column report, columns recovered from header x-positions).
+   **`game_schedule.py`** picks the source per team (SIHF, else the PDF) and turns a
+   failing source into a `⚠️ FEHLER` marker. **`game_details.py`** applies SIHF
+   details (home/away, opponent, place, time, cancellation) to the matching
+   Wochenplan games. **`spielplan_events.py`** fills the days without a Wochenplan
+   game (future games, SIHF games the Wochenplan lacks, "evtl. abgesagt" markers
+   for PDF games). **`team_events.py`** runs extract → schedule → details →
+   supplement for one team, shared by `sync.py` and `list_events.py`.
 5. **`overlap.py`** — reconciles PDF events against existing myice-feed events
    (`mih_uid_prefix`, `myice-ehc-` from myice-to-calendar-sync). Replacement is
    like for like: a myice game replaces a plan game, a myice training a plan

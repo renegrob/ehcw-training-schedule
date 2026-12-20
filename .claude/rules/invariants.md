@@ -31,4 +31,7 @@ sync path. They are what makes re-running safe.
   plan, so the plan event stays away.
 - **Error markers are untouchable** — never cancelled, never removed by overlap
   reconciliation.
-- **The Wochenplan is authoritative** over the Spielplan for any day it covers.
+- **SIHF decides the details of games it lists** (home/away, opponent, place,
+  start time, cancellation); the Wochenplan decides trainings and which other
+  games exist, and is authoritative over the Spielplan PDF for any day it
+  covers. Every SIHF override is noted in the event description.

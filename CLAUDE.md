@@ -4,7 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Fetches EHC Winterthur "Wochenplan" (and season "Spielplan") schedule PDFs and syncs
+Fetches EHC Winterthur "Wochenplan" PDFs plus each team's game schedule (SIHF game
+center, season "Spielplan" PDF as fallback) and syncs
 the derived training/game events into Google Calendar (idempotent upsert, same
 approach as the sibling `../aws-ical-sync`, shared service-account secret).
 
@@ -18,7 +19,7 @@ uv run python -m unittest test_sync.TestName.test_x       # one test
 
 uv run python main.py            # fetch Wochenplan PDFs -> markdown/ (inspection only)
 uv run python list_events.py     # offline event preview -> events.txt (no Google calls, no key)
-uv run python verify_spielplan.py ["U14 A"]   # cross-check Wochenplan games vs Spielplan
+uv run python verify_spielplan.py ["U14 A"]   # cross-check Wochenplan games vs SIHF/Spielplan
 uv run python sync.py [--apply]  # dry-run by default; --apply writes to the calendar
 ./run-local.sh [--apply|--list]  # fetch then sync/list using the LOCAL Google key
 SKIP_FETCH=1 ./run-local.sh      # skip download, use PDFs already on disk

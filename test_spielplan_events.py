@@ -1,20 +1,19 @@
-"""Unit tests for spielplan_events: the future-game / cancellation-marker
-classification and its fail-loud handling. The classification tests run on a
-small synthetic Spielplan (the parser is patched out), so they need no real PDF
-and run in CI; one optional smoke test re-checks the real U14 A Spielplan when
-it is present in downloads/ (local only - downloads/ is gitignored)."""
+"""Unit tests for spielplan_events: filling the days outside the Wochenplan
+from the combined game schedule (future games, SIHF games the Wochenplan
+lacks, probable-cancellation markers for PDF games). The tests use synthetic
+games, so they need no real PDF and run in CI; one optional smoke test
+re-checks the real U14 A Spielplan when it is present in downloads/ (local
+only - downloads/ is gitignored)."""
 
-import contextlib
-import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from unittest import mock
 
-import spielplan_events
 from extract_events import Event
-from parse_spielplan import Spielplan, SpielplanGame
-from spielplan_events import _town, spielplan_supplement
+from parse_spielplan import parse_spielplan
+from scheduled_game import CANCELLED, SIHF, ScheduledGame
+from spielplan_events import _town, schedule_supplement
 
 REAL_SPIELPLAN = Path("downloads/Spielplan U14 A.pdf")
 CONFIG = {
@@ -24,10 +23,10 @@ CONFIG = {
 FIRST_GAME = date(2026, 9, 20)  # earliest game in the synthetic Spielplan
 
 
-def _game(day: date, is_home: bool, opponent: str, game_type: str) -> SpielplanGame:
+def _game(day: date, is_home: bool, opponent: str, game_type: str) -> ScheduledGame:
     """A synthetic Spielplan game for EHC Winterthur on a given day."""
     club = "EHC Winterthur"
-    return SpielplanGame(
+    return ScheduledGame(
         game_id=f"G-{day.isoformat()}", date=day, time="10:00", weekday="Sun",
         round=None, group="OS Gruppe 2", is_home=is_home,
         home_team=club if is_home else opponent,
@@ -45,22 +44,6 @@ SYNTHETIC_GAMES = [
 ]
 
 
-@contextlib.contextmanager
-def _synthetic_spielplan():
-    """Yield a config whose Spielplan 'PDF' parses to SYNTHETIC_GAMES."""
-    plan = Spielplan(
-        source_name="Spielplan U14 A.pdf", club_name="EHC Winterthur",
-        games=list(SYNTHETIC_GAMES),
-    )
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "Spielplan U14 A.pdf"
-        path.touch()  # find_spielplan only needs it to exist
-        with mock.patch.object(
-            spielplan_events, "parse_spielplan", return_value=plan
-        ):
-            yield {**CONFIG, "spielplan": str(path)}
-
-
 def _wp_game(day: date) -> Event:
     """A minimal Wochenplan game event on a given day."""
     return Event(
@@ -72,10 +55,9 @@ def _wp_game(day: date) -> Event:
 
 class SupplementTest(unittest.TestCase):
     def test_all_future_when_nothing_covered(self):
-        with _synthetic_spielplan() as cfg:
-            extra, stats = spielplan_supplement(
-                cfg, [], covered=set(), today=date(2026, 1, 1)
-            )
+        extra, stats = schedule_supplement(
+            CONFIG, SYNTHETIC_GAMES, [], covered=set(), today=date(2026, 1, 1)
+        )
         self.assertEqual(stats["spielplan_future"], len(SYNTHETIC_GAMES))
         self.assertEqual(stats["spielplan_cancelled"], 0)
         self.assertEqual(len(extra), len(SYNTHETIC_GAMES))
@@ -83,20 +65,18 @@ class SupplementTest(unittest.TestCase):
 
     def test_wochenplan_game_wins(self):
         # A Wochenplan game on the first game's day -> that game is skipped.
-        with _synthetic_spielplan() as cfg:
-            extra, stats = spielplan_supplement(
-                cfg, [_wp_game(FIRST_GAME)], covered={FIRST_GAME},
-                today=date(2026, 1, 1),
-            )
+        extra, stats = schedule_supplement(
+            CONFIG, SYNTHETIC_GAMES, [_wp_game(FIRST_GAME)], covered={FIRST_GAME},
+            today=date(2026, 1, 1),
+        )
         self.assertEqual(stats["spielplan_covered"], 1)
         self.assertFalse(any(e.day_date == FIRST_GAME for e in extra))
 
     def test_missing_from_covered_week_is_marked(self):
         # Covered week, no Wochenplan game that day, still upcoming -> marker.
-        with _synthetic_spielplan() as cfg:
-            extra, stats = spielplan_supplement(
-                cfg, [], covered={FIRST_GAME}, today=date(2026, 9, 1)
-            )
+        extra, stats = schedule_supplement(
+            CONFIG, SYNTHETIC_GAMES, [], covered={FIRST_GAME}, today=date(2026, 9, 1)
+        )
         self.assertEqual(stats["spielplan_cancelled"], 1)
         markers = [e for e in extra if e.type == "ABSAGE?"]
         self.assertEqual(len(markers), 1)
@@ -108,65 +88,53 @@ class SupplementTest(unittest.TestCase):
 
     def test_past_missing_game_is_not_marked(self):
         # Same as above but the game is already in the past -> no marker.
-        with _synthetic_spielplan() as cfg:
-            extra, stats = spielplan_supplement(
-                cfg, [], covered={FIRST_GAME}, today=date(2026, 10, 1)
-            )
+        extra, stats = schedule_supplement(
+            CONFIG, SYNTHETIC_GAMES, [], covered={FIRST_GAME}, today=date(2026, 10, 1)
+        )
         self.assertEqual(stats["spielplan_cancelled"], 0)
         self.assertFalse(any(e.type == "ABSAGE?" for e in extra))
 
 
-class SupplementModeTest(unittest.TestCase):
-    """Mode handling and fail-loud paths: none of these parse a real PDF."""
+class SihfScheduleTest(unittest.TestCase):
+    """SIHF games: SIHF decides whether a game takes place."""
 
-    def test_missing_spielplan_is_noop(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            extra, stats = spielplan_supplement(
-                {"team": "No Such Team"}, [], covered=set(),
-                today=date(2026, 1, 1), download_dir=Path(tmp),
-            )
-        self.assertEqual(extra, [])
-        self.assertIsNone(stats["spielplan"])
+    def _sihf(self, game, **changes):
+        return replace(game, source=SIHF, source_name="SIHF", **changes)
 
-    def test_ignore_mode_skips_supplement(self):
-        cfg = {**CONFIG, "spielplan_mode": "IGNORE"}
-        extra, stats = spielplan_supplement(
-            cfg, [], covered=set(), today=date(2026, 1, 1)
-        )
-        self.assertEqual(extra, [])
-        self.assertIsNone(stats["spielplan"])
-        self.assertEqual(stats["spielplan_mode"], "IGNORE")
-
-    def test_require_mode_errors_when_missing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            extra, stats = spielplan_supplement(
-                {"team": "No Such Team", "spielplan_mode": "REQUIRE"}, [],
-                covered=set(), today=date(2026, 1, 1), download_dir=Path(tmp),
-            )
-        self.assertEqual(len(extra), 1)
-        self.assertTrue(extra[0].is_error)
-        self.assertEqual(stats["error"], "missing")
-
-    def test_invalid_mode_errors(self):
-        extra, stats = spielplan_supplement(
-            {"team": "U14 A", "spielplan_mode": "bogus"}, [], covered=set(),
-            today=date(2026, 1, 1),
+    def test_sihf_game_in_covered_week_is_created(self):
+        game = self._sihf(SYNTHETIC_GAMES[0])
+        extra, stats = schedule_supplement(
+            CONFIG, [game], [], covered={FIRST_GAME}, today=date(2026, 9, 1)
         )
         self.assertEqual(len(extra), 1)
-        self.assertTrue(extra[0].is_error)
-        self.assertIn("mode", stats["error"])
+        self.assertTrue(extra[0].is_game)
+        self.assertIn("Nicht im Wochenplan", extra[0].notes)
+        self.assertIn("Quelle: SIHF", extra[0].notes)
+        self.assertEqual(stats["sihf_added"], 1)
+        self.assertEqual(stats["spielplan_cancelled"], 0)
 
-    def test_broken_spielplan_yields_error_marker(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            bad = Path(tmp) / "Spielplan Bad.pdf"
-            bad.write_text("not a pdf")
-            extra, stats = spielplan_supplement(
-                {"team": "Bad", "spielplan": str(bad)}, [], covered=set(),
-                today=date(2026, 1, 1),
-            )
-        self.assertEqual(len(extra), 1)
-        self.assertTrue(extra[0].is_error)
-        self.assertIn("error", stats)
+    def test_sihf_games_are_keyed_by_game_id(self):
+        # SIHF is the primary source for games: its game id is the event's
+        # identity; PDF games keep the plain date/time/type identity.
+        pdf, _ = schedule_supplement(CONFIG, SYNTHETIC_GAMES[:1], [], set(), date(2026, 1, 1))
+        game = self._sihf(SYNTHETIC_GAMES[0])
+        sihf, _ = schedule_supplement(CONFIG, [game], [], set(), date(2026, 1, 1))
+        self.assertIsNone(pdf[0].identity)
+        self.assertEqual(sihf[0].identity, f"SIHF/U14-A/{game.game_id}")
+
+    def test_cancelled_future_game_skipped(self):
+        game = self._sihf(SYNTHETIC_GAMES[1], status=CANCELLED)
+        extra, _ = schedule_supplement(
+            CONFIG, [game], [], covered=set(), today=date(2026, 1, 1)
+        )
+        self.assertEqual(extra, [])
+
+    def test_outdoor_home_future_game_place(self):
+        game = self._sihf(SYNTHETIC_GAMES[2], is_outdoor=True)
+        extra, _ = schedule_supplement(
+            CONFIG, [game], [], covered=set(), today=date(2026, 1, 1)
+        )
+        self.assertEqual(extra[0].place, "Aussenfeld")
 
 
 @unittest.skipUnless(
@@ -176,11 +144,10 @@ class RealSpielplanSmokeTest(unittest.TestCase):
     """The real U14 A Spielplan still parses into the expected games."""
 
     def test_real_spielplan_future_games(self):
-        cfg = {**CONFIG, "spielplan": str(REAL_SPIELPLAN)}
-        extra, stats = spielplan_supplement(
-            cfg, [], covered=set(), today=date(2026, 1, 1)
+        games = parse_spielplan(REAL_SPIELPLAN).games
+        extra, stats = schedule_supplement(
+            CONFIG, games, [], covered=set(), today=date(2026, 1, 1)
         )
-        self.assertNotIn("error", stats)
         self.assertEqual(stats["spielplan_future"], 22)
         self.assertTrue(all(e.is_game for e in extra))
 
