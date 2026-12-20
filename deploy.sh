@@ -100,11 +100,13 @@ else
 fi
 
 # The Python modules the handler imports at runtime. Keep in sync with the
-# import graph of lambda_function.py.
+# import graph of lambda_function.py (test_deploy_bundle.py checks this).
 for f in lambda_function.py sync.py sync_state.py fetch_plans.py \
          extract_events.py parse_plan.py parse_spielplan.py \
          spielplan_events.py cancellations.py overlap.py \
-         google_calendar.py convert_to_markdown.py; do
+         google_calendar.py convert_to_markdown.py \
+         team_events.py game_schedule.py game_details.py \
+         sihf_schedule.py scheduled_game.py; do
   [ -f "$f" ] && cp "$f" "$BUILD_DIR"/
 done
 # Team config: bundle the real one if present, else the example so the function
