@@ -20,9 +20,10 @@ uv run python list_events.py
 ```
 
 Parses the downloaded PDFs and prints every event it would create per team —
-including the season-Spielplan supplement (future games and probable-cancellation
-markers) and any `⚠️ FEHLER` markers — to the console and `events.txt`. No Google
-API calls; safe for verifying a team's config.
+including the game schedule (SIHF details on Wochenplan games, future games,
+probable-cancellation markers) and any `⚠️ FEHLER` markers — to the console and
+`events.txt`. No Google API calls; a team with `sihf` configured downloads its
+SIHF schedule (one small public request). Safe for verifying a team's config.
 
 ## Sync to Google Calendar
 
@@ -43,8 +44,9 @@ uv run python verify_spielplan.py            # all configured teams
 uv run python verify_spielplan.py "U14 A"    # one team
 ```
 
-Reports the match / missing / future / wp-only classification without writing
-anything. See [spielplan.md](spielplan.md).
+Compares the Wochenplan games against the team's game schedule (SIHF, else the
+Spielplan PDF) and reports the match / missing / future / wp-only classification
+without writing anything. See [spielplan.md](spielplan.md).
 
 ## Local test runs
 

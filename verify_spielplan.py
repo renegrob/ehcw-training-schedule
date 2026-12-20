@@ -24,8 +24,9 @@ from pathlib import Path
 
 from extract_events import Event, safe_extract
 from fetch_plans import latest_local_pdfs
-from parse_spielplan import DEFAULT_CLUB_NAME, SpielplanGame, parse_spielplan
-from spielplan_events import covered_dates, find_spielplan
+from scheduled_game import ScheduledGame
+from game_schedule import build_schedule
+from spielplan_events import covered_dates
 
 try:
     from sync_configs import CONFIGS
@@ -43,35 +44,35 @@ def wochenplan_games(config: dict, pdfs: list[Path]) -> list[Event]:
     return games
 
 
-def _fmt_game(g: SpielplanGame) -> str:
+def _fmt_game(g: ScheduledGame) -> str:
     side = "home" if g.is_home else "away"
-    return f"{g.date} {g.time or '  -  '} {g.game_type} {side} vs {g.opponent}"
+    status = f" [{g.status_raw}]" if g.status_raw and g.status_raw != "Wie geplant" else ""
+    return f"{g.date} {g.time or '  -  '} {g.game_type} {side} vs {g.opponent}{status}"
 
 
-def _discrepancies(sp: SpielplanGame, wp: Event) -> list[str]:
+def _discrepancies(sp: ScheduledGame, wp: Event) -> list[str]:
     issues = []
     if sp.is_home != wp.is_home:
         issues.append(
-            f"home/away: Spielplan={'home' if sp.is_home else 'away'} "
+            f"home/away: Schedule={'home' if sp.is_home else 'away'} "
             f"Wochenplan={'home' if wp.is_home else 'away'}"
         )
     if sp.time and wp.time_start and sp.time != wp.time_start:
-        issues.append(f"time: Spielplan={sp.time} Wochenplan={wp.time_start}")
+        issues.append(f"time: Schedule={sp.time} Wochenplan={wp.time_start}")
     return issues
 
 
 def verify_team(config: dict, pdfs: list[Path]) -> dict:
     team = config["team"]
-    club = config.get("club_name", DEFAULT_CLUB_NAME)
     print(f"\n=== {team} ===")
 
-    spielplan_path = find_spielplan(team, config)
-    if spielplan_path is None:
-        print("  no Spielplan PDF found (skipping)")
+    games, markers, stats = build_schedule(config)
+    for marker in markers:
+        print(f"  {marker.summary}")
+    if not games:
+        print("  no game schedule (no SIHF config and no Spielplan PDF) - skipping")
         return {"team": team, "skipped": True}
-
-    plan = parse_spielplan(spielplan_path, club_name=club)
-    print(f"  Spielplan: {plan.source_name} ({len(plan.games)} games)")
+    print(f"  Schedule source: {stats.get('schedule_source')} ({len(games)} games)")
 
     covered = covered_dates(pdfs)
     wp_games = wochenplan_games(config, pdfs)
@@ -80,7 +81,7 @@ def verify_team(config: dict, pdfs: list[Path]) -> dict:
     counts = {"match": 0, "missing": 0, "future": 0, "wp_only": 0, "flagged": 0}
     matched_dates: set[date] = set()
 
-    for sp in sorted(plan.games, key=lambda g: (g.date, g.time or "")):
+    for sp in sorted(games, key=lambda g: (g.date, g.time or "")):
         wp = wp_by_date.get(sp.date)
         if wp is not None:
             matched_dates.add(sp.date)

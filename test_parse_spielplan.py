@@ -12,6 +12,7 @@ from parse_spielplan import (
     _parse_row,
     _split_team,
 )
+from scheduled_game import SCHEDULED, SPIELPLAN, ScheduledGame
 
 # One row's worth of already-bucketed columns (the 13-column layout), as it
 # comes out of _bucket. Round is glued to the date in the Spielrunde column.
@@ -94,6 +95,12 @@ class BucketTest(unittest.TestCase):
 
 
 class ParseRowTest(unittest.TestCase):
+    def test_rows_are_scheduled_games_from_the_pdf_source(self):
+        game = _parse_row(HOME_ROW, "EHC Winterthur", "Spielplan U14 A.pdf")
+        self.assertIsInstance(game, ScheduledGame)
+        self.assertEqual((game.source, game.status), (SPIELPLAN, SCHEDULED))
+        self.assertFalse(game.is_outdoor)
+
     def test_home_meisterschaft(self):
         g = _parse_row(HOME_ROW, "EHC Winterthur", "Spielplan U14 A.pdf")
         self.assertEqual(g.game_id, "9254240")

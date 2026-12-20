@@ -382,10 +382,8 @@ class SupersededByMyiceTest(unittest.TestCase):
     def _sync_team(self, mih_intervals, on_calendar, config=None):
         """One sync_team run with a stubbed plan and myice feed."""
         svc = FakeService(list(on_calendar))
-        with mock.patch.object(sync, "safe_extract", lambda pdf, cfg: [self.event]), \
-             mock.patch.object(sync, "spielplan_supplement",
-                               lambda cfg, events, covered, today: ([], {})), \
-             mock.patch.object(sync, "covered_dates", lambda pdfs: set()), \
+        with mock.patch.object(sync, "build_team_events",
+                               lambda cfg, pdfs, today, **kw: ([self.event], {})), \
              mock.patch.object(sync, "_mih_intervals",
                                lambda service, cfg, events: mih_intervals):
             res = sync.sync_team(

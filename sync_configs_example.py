@@ -78,7 +78,23 @@ Fields:
                     event in Google Calendar - the sync remembers it and won't
                     re-add it (see sync_state.py); this list is for pre-emptive
                     or bulk cancellations.
-  spielplan_mode   (default: "OPTIONAL") - how this team uses its Spielplan:
+  sihf             (optional) - this team in the SIHF game center, e.g.
+                    {"team_id": 106189, "league_id": 124, "region_id": 2}.
+                    Read the IDs from the team page URL
+                    www.sihf.ch/de/game-center/team/<league>-<region>-<team>
+                    (e.g. .../team/124-2-106189 -> league 124, region 2,
+                    team 106189). When set, SIHF is the team's game schedule
+                    (league, Züri-Cup and exhibition games) and decides the
+                    details of every Wochenplan game it lists: home/away,
+                    opponent, place (the town, or "Aussenfeld" for a home game
+                    on the outdoor rink), start time, and cancellation (shown
+                    as "❌ Abgesagt: ..."). Differences are noted in the event
+                    description ("Wochenplan: 11:00"). If SIHF can't be read,
+                    a loud error marker appears and the last good SIHF data
+                    (kept in the sync state) is used; without one, the
+                    Spielplan PDF below. See docs/spielplan.md.
+  spielplan_mode   (default: "OPTIONAL") - how this team uses its Spielplan PDF
+                    (only when SIHF is not set or can't be read):
                       IGNORE    don't use a Spielplan at all
                       OPTIONAL  use it if present, no-op if the team has none
                       REQUIRE   a missing Spielplan is a loud error marker (so a
@@ -87,7 +103,7 @@ Fields:
                     full-season game list). If omitted, a downloads/ file named
                     "Spielplan <team>.pdf" is auto-detected. Unless
                     spielplan_mode is IGNORE, its games supplement the Wochenplan
-                    (see spielplan_events.py):
+                    when there is no SIHF schedule (see spielplan_events.py):
                     games on dates beyond the downloaded Wochenplan window are
                     created as tentative "provisional" entries (using
                     game_summary_format), and games missing from a week the
@@ -111,6 +127,7 @@ CONFIGS = [
         "game_summary_format": "❓ {home_away} {type} EHC vs {opponent} {place} {time} (prov.)",
         "color_id": "11",
         "mih_overlap": "REMOVE",  # REMOVE | KEEP | SHADOW
+        # "sihf": {"team_id": 106189, "league_id": 124, "region_id": 2},
         "cancellations": [
             # {"date": "2026-09-02"},                  # cancel the whole day
             # {"date": "2026-09-25", "time": "16:15"}, # cancel one session

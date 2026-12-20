@@ -46,6 +46,9 @@ _EMPTY = {"synced": {}, "tombstones": {}, "superseded": {}}
 #                 is because the player was reported absent, not because myice
 #                 is behind the plan, so resurrecting the plan event would be
 #                 wrong (and would make the event flap on every feed change).
+#   sihf_cache  - {team: last good SIHF schedule CSV}, not a uid bucket: used when
+#                 SIHF can't be reached so an outage changes nothing (see
+#                 game_schedule.build_schedule).
 _BUCKETS = ("synced", "tombstones", "superseded")
 
 
